@@ -105,6 +105,45 @@ def test_keyboard_voice_commands(router_and_mocks):
     assert res.actions[1]["keys"] == ["ctrl", "c"]
 
 
+def test_advanced_nlp_repeat_youtube_window(router_and_mocks):
+    router, mouse, keyboard, _ = router_and_mocks
+    keyboard.search_youtube.side_effect = lambda q: f'Searching YouTube: "{q}"'
+    keyboard.focus_window.side_effect = lambda t: f"Switched to: {t}"
+    keyboard.adjust_brightness.side_effect = lambda d: "Brightness Up" if d > 0 else "Brightness Down"
+
+    # Polite filler + repeat count
+    res = router.handle("please scroll down 3 times.")
+    assert res.handled and res.source == "rule"
+    mouse.scroll.assert_called_with(-1350)
+
+    res = router.handle("press backspace twice")
+    assert res.handled
+    keyboard.press_key.assert_called_with("backspace", presses=2)
+
+    res = router.handle("open youtube and search lo-fi beats")
+    assert res.handled
+    keyboard.search_youtube.assert_called_with("lo-fi beats")
+
+    res = router.handle("switch to chrome")
+    assert res.handled
+    keyboard.focus_window.assert_called_with("chrome")
+
+    res = router.handle("brightness up")
+    assert res.handled
+    keyboard.adjust_brightness.assert_called_with(15)
+
+
+def test_whisper_punctuation_wake_word_stripping(router_and_mocks):
+    router, mouse, _, _ = router_and_mocks
+    ve = VoiceEngine(router=router)
+    ve.state = "SLEEPING"
+
+    # Whisper outputs capitalized, punctuated text
+    ve._process_utterance("Hey Jarvis, scroll down.")
+    mouse.scroll.assert_called_with(-450)
+    assert ve.state == "AWAKE"
+
+
 def test_wake_word_parsing_and_click_behavior(router_and_mocks):
     router, mouse, _, _ = router_and_mocks
     ve = VoiceEngine(router=router)

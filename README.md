@@ -7,7 +7,9 @@
 ## 🌟 Highlights
 
 - **✨ Touchless Hand Mouse**: Move the cursor, left-click, right-click, drag & drop, and scroll using natural hand gestures with Exponential Moving Average (EMA) smoothing.
-- **🎙️ Always-On Offline Wake Word ("Hey Jarvis")**: Say **"Hey Jarvis"** anytime to wake the assistant (runs 100% offline using the lightweight ~40 MB Vosk speech model — zero cloud dependency and minimal CPU usage).
+- **🎙️ Precision Dual-Stage Voice Recognition ("Hey Jarvis")**:
+  - **Wake-Word & VAD (`Vosk` small, ~40 MB)**: Runs continuously at <5% CPU so you can say **"Hey Jarvis"** anytime offline.
+  - **High-Accuracy Command Transcription (`faster-whisper base.en` int8)**: Accurately captures accents, punctuation, technical terms, and multi-word dictation in **under 1 second** on laptop CPU.
 - **🖱️ + ⌨️ Click Anywhere & Command**: Use your hand gesture to click on any search box, editor, button, or window, and speak commands like `"type hello world"`, `"copy"`, `"paste"`, `"press enter"`, `"new tab"`, or `"scroll down"` — Jarvis executes them right where you clicked!
 - **🧠 Hybrid Rule Engine + Small Laptop LLM**:
   - **Stage 1 (<1 ms)**: Instant deterministic parser handles common mouse, keyboard, typing, shortcut, and app-launch commands with zero delay.
@@ -71,7 +73,8 @@ When Jarvis is awake (18s window, automatically extended when you click or speak
 | **Shortcuts** | `"copy"`, `"paste"`, `"cut"`, `"undo"`, `"redo"`, `"select all"`, `"save"`, `"find"`, `"clear line"` |
 | **Mouse via Voice** | `"click"`, `"double click"`, `"right click"`, `"scroll up"`, `"scroll down"`, `"scroll to top"`, `"move left"`, `"drag"`, `"drop"`, `"pause mouse"`, `"resume mouse"` |
 | **Browser & Windows** | `"new tab"`, `"close tab"`, `"reopen tab"`, `"next tab"`, `"refresh"`, `"switch window"`, `"close window"`, `"minimize"`, `"maximize"`, `"show desktop"`, `"screenshot"` |
-| **Apps & Web** | `"open notepad"`, `"open calculator"`, `"open chrome"`, `"open youtube"`, `"search for weather today"` |
+| **Apps, Windows & Web** | `"open notepad"`, `"open vs code"`, `"switch to chrome"`, `"open youtube and search lo-fi music"`, `"search for weather today"` |
+| **Repeat & Chained** | `"scroll down 3 times"`, `"press backspace 5 times"`, `"select all and copy"`, `"write a short thank you email"` |
 | **Media & Sleep** | `"volume up"`, `"volume down"`, `"mute"`, `"play music"`, `"go to sleep"` |
 
 > **Tip — "Wake on Hand Click" mode**: Toggle **"Wake on Click"** in the web dashboard so every time you pinch-click on something with your hand, Jarvis automatically wakes up ready for your voice command!

@@ -45,12 +45,24 @@ SHOW_OVERLAY            = True
 SHOW_FPS                = True
 WINDOW_TITLE            = "Jarvis Gesture & Voice Control  |  Q: Quit  P: Pause  V: Wake"
 
-# ── Voice & Wake Word (Vosk Offline STT) ──────────────────────────────────────
+# ── Voice & Wake Word (Hybrid Vosk Wake + Faster-Whisper Command STT) ─────────
 VOICE_ENABLED           = True
 VOICE_SAMPLE_RATE       = 16000
 VOICE_DEVICE_INDEX      = None    # None = system default microphone
 VOSK_MODEL_DIR          = os.path.join(BASE_DIR, "models", "vosk-model-small-en-us-0.15")
 VOSK_MODEL_URL          = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+
+# High-accuracy offline command transcriber (faster-whisper)
+WHISPER_ENABLED         = True
+WHISPER_MODEL           = "base.en"   # tiny.en (~40MB) or base.en (~75MB, best accuracy/speed)
+WHISPER_COMPUTE_TYPE    = "int8"
+WHISPER_CPU_THREADS     = 4
+WHISPER_BEAM_SIZE       = 1
+WHISPER_PROMPT          = (
+    "Hey Jarvis, click, double click, right click, scroll up, scroll down, "
+    "type, press enter, backspace, copy, paste, select all, undo, save, "
+    "open Chrome, Notepad, VS Code, YouTube, switch to, search for."
+)
 
 # Wake words (lowercase). Includes common phonetic matches for "Jarvis".
 WAKE_WORDS = [

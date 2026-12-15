@@ -442,7 +442,8 @@ function renderVoiceUI(data) {
   const heard = data.last_partial ? `Hearing: "${data.last_partial}"` : (data.last_transcript || "—");
   document.getElementById("heardText").textContent = heard;
   document.getElementById("cmdResultText").textContent = data.last_command || "—";
-  document.getElementById("sourceTag").textContent = (data.last_source || "ready").toUpperCase();
+  const sttTag = data.stt_engine ? `${data.stt_engine} · ` : "";
+  document.getElementById("sourceTag").textContent = (sttTag + (data.last_source || "ready")).toUpperCase();
 
   // LLM badge
   const llmTxt = document.getElementById("llmText");

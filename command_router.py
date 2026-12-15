@@ -1,7 +1,7 @@
 """
 command_router.py — Hybrid Voice Command Engine:
-  Stage 1: Instant deterministic rule/regex parser (< 1 ms) for mouse, keyboard & shortcuts
-  Stage 2: Local small LLM fallback (qwen3:1.7b via Ollama) for natural-language & multi-step tasks
+  Stage 1: Fast NLP Rule & Repeat-Count Engine (< 1 ms) for mouse, keyboard, apps, & windows
+  Stage 2: Local small LLM fallback (qwen3:1.7b via Ollama) for multi-step & AI-drafted tasks
 """
 import json
 import re
@@ -10,7 +10,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import requests
 
 import config
@@ -19,12 +19,22 @@ from mouse_controller import MouseController
 
 
 LLM_SYSTEM_PROMPT = """Convert voice command to JSON array of Windows actions. Output ONLY JSON.
-Actions: click, double_click, right_click, mouse_down, mouse_up, scroll(steps:int,+up/-down), type(text,press_enter:bool), key(key,presses), hotkey(keys:[...]), open_app(app), search_web(query), pause_mouse, resume_mouse, sleep_voice.
+Actions: click, double_click, right_click, mouse_down, mouse_up, move_rel(dx,dy), scroll(steps:int,+up/-down), type(text,press_enter:bool), key(key,presses), hotkey(keys:[...]), open_app(app), open_url(url), search_web(query), search_youtube(query), focus_window(title), brightness(delta), pause_mouse, resume_mouse, sleep_voice.
+If user asks to draft/write an email, message, or code, generate the actual text in type(text).
 Examples:
 "select everything and copy it"->[{"action":"hotkey","keys":["ctrl","a"]},{"action":"hotkey","keys":["ctrl","c"]}]
 "open new tab and search weather"->[{"action":"hotkey","keys":["ctrl","t"]},{"action":"type","text":"weather","press_enter":true}]
 "scroll down and click"->[{"action":"scroll","steps":-500},{"action":"click"}]
-"write hi team"->[{"action":"type","text":"hi team","press_enter":false}]"""
+"write a short thank you note"->[{"action":"type","text":"Thank you so much for your help!","press_enter":false}]"""
+
+
+NUMBER_WORDS = {
+    "once": 1, "one": 1,
+    "twice": 2, "two": 2,
+    "thrice": 3, "three": 3,
+    "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+}
 
 
 @dataclass
@@ -88,14 +98,12 @@ class CommandRouter:
                     self.llm_status = "offline"
                     return
 
-            # Verify requested model exists locally
             try:
                 r = requests.get(f"{config.OLLAMA_HOST}/api/tags", timeout=3)
                 models = [m.get("name", "") for m in r.json().get("models", [])]
                 base = config.LLM_MODEL.split(":")[0]
                 if any(config.LLM_MODEL == m or m.startswith(base + ":") for m in models):
                     self.llm_status = "ready"
-                    # Pre-warm model & KV cache in background so first voice query is fast
                     try:
                         requests.post(
                             f"{config.OLLAMA_HOST}/api/chat",
@@ -110,7 +118,7 @@ class CommandRouter:
                                 ],
                                 "options": {"temperature": 0.0, "num_predict": 20},
                             },
-                            timeout=40,
+                            timeout=45,
                         )
                     except Exception:
                         pass
@@ -167,60 +175,101 @@ class CommandRouter:
             summary=f'Unrecognized command: "{text}"',
         )
 
-    # ─── Stage 1: Deterministic Rule Engine ───────────────────────────────────
+    # ─── Stage 1: Fast NLP Rule Engine ────────────────────────────────────────
 
     @staticmethod
     def _clean_text(text: str) -> str:
-        t = text.strip()
-        # Collapse extra whitespace
-        t = re.sub(r"\s+", " ", t)
-        return t
+        t = re.sub(r"\s+", " ", text.strip())
+        # Strip polite conversational starters while preserving payload
+        t = re.sub(r"^(?:please|can you|could you|would you|kindly)\s+", "", t, flags=re.IGNORECASE)
+        return t.strip()
+
+    @staticmethod
+    def _extract_repeat_suffix(low: str) -> Tuple[str, int]:
+        """Extract trailing repeat count like 'scroll down 3 times' -> ('scroll down', 3)."""
+        m = re.match(r"^(.+?)\s+(twice|thrice|once)$", low)
+        if m:
+            return m.group(1).strip(), NUMBER_WORDS[m.group(2)]
+        m = re.match(r"^(.+?)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+times?$", low)
+        if m:
+            tok = m.group(2)
+            cnt = int(tok) if tok.isdigit() else NUMBER_WORDS.get(tok, 1)
+            return m.group(1).strip(), max(1, min(cnt, 10))
+        return low, 1
 
     def _parse_rules(self, text: str) -> Optional[List[Dict[str, Any]]]:
-        low = text.lower().strip(" .,!?")
+        low_raw = text.lower().strip(" .,!?")
+        low, repeat = self._extract_repeat_suffix(low_raw)
 
         # ── Voice sleep ───────────────────────────────────────────────────────
-        if low in ("sleep", "go to sleep", "stop listening", "sleep now", "bye jarvis", "goodbye jarvis"):
+        if low in ("sleep", "go to sleep", "stop listening", "sleep now", "bye jarvis", "goodbye jarvis", "never mind", "nevermind"):
             return [{"action": "sleep_voice"}]
 
-        # ── Direct Dictation / Typing (preserve original casing after prefix) ─
+        # ── AI Drafting vs Literal Dictation ──────────────────────────────────
+        # "write a short email..." / "draft ..." / "compose ..." -> let LLM generate text!
+        if re.match(r"^(?:write\s+(?:a|an|me)\s+|draft\s+|compose\s+|generate\s+)", low):
+            if config.LLM_ENABLED and self.llm_status == "ready":
+                return None  # Hand off to Stage 2 LLM for creative generation
+
+        # Literal typing ("type hello", "dictate ...", "enter text ...", "write hello world")
         m = re.match(
-            r"^(?:please\s+)?(?:type|write|dictate|enter\s+text|input)\s+(.+)$",
-            text,
+            r"^(?:type|write|dictate|enter\s+text|input)\s+(.+)$",
+            text.strip(),
             flags=re.IGNORECASE,
         )
         if m:
             payload = m.group(1).strip()
+            # Clean trailing Whisper period only if user dictated a single short phrase unless multi-sentence
             press_enter = False
-            m_enter = re.match(r"^(.+?)\s+(?:and\s+)?(?:press|hit)\s+enter$", payload, flags=re.IGNORECASE)
+            m_enter = re.match(r"^(.+?)[,\s]+(?:and\s+)?(?:press|hit)\s+enter[.!?]*$", payload, flags=re.IGNORECASE)
             if m_enter:
                 payload = m_enter.group(1).strip()
                 press_enter = True
             return [{"action": "type", "text": payload, "press_enter": press_enter}]
 
-        # ── Web Search / Find in Page ─────────────────────────────────────────
-        m = re.match(r"^(?:please\s+)?(?:search\s+for|google|search\s+web\s+for|search)\s+(.+)$", low)
+        # ── YouTube / Web Search / Find in Page ───────────────────────────────
+        m = re.match(r"^(?:open\s+youtube\s+and\s+(?:search|play)|search\s+youtube\s+for|youtube\s+search|play\s+on\s+youtube)\s+(.+)$", low)
+        if m:
+            return [{"action": "search_youtube", "query": m.group(1).strip()}]
+        m = re.match(r"^play\s+(.+?)\s+on\s+youtube$", low)
+        if m:
+            return [{"action": "search_youtube", "query": m.group(1).strip()}]
+
+        m = re.match(r"^(?:search\s+google\s+for|search\s+for|google|search\s+web\s+for|search)\s+(.+)$", low)
         if m:
             return [{"action": "search_web", "query": m.group(1).strip()}]
 
-        m = re.match(r"^(?:find|search\s+page\s+for)\s+(.+)$", low)
+        m = re.match(r"^(?:find|search\s+(?:this\s+)?page\s+for)\s+(.+)$", low)
         if m:
             return [
                 {"action": "hotkey", "keys": ["ctrl", "f"]},
                 {"action": "type", "text": m.group(1).strip(), "press_enter": True},
             ]
 
-        # ── Open App / Site ───────────────────────────────────────────────────
-        m = re.match(r"^(?:please\s+)?(?:open|launch|start)\s+(.+)$", low)
+        # ── Switch / Focus Running Window ─────────────────────────────────────
+        m = re.match(r"^(?:switch\s+to|focus|bring\s+up|go\s+to)\s+(.+)$", low)
+        if m:
+            target = m.group(1).strip()
+            if target not in ("top", "bottom", "start", "end", "sleep"):
+                return [{"action": "focus_window", "title": target}]
+
+        # ── Open App / Site / New Tab ─────────────────────────────────────────
+        m = re.match(r"^(?:open|launch|start)\s+(.+)$", low)
         if m:
             target = m.group(1).strip()
             if target in ("new tab", "a new tab", "tab"):
                 return [{"action": "hotkey", "keys": ["ctrl", "t"]}]
+            if target in ("new window", "a new window"):
+                return [{"action": "hotkey", "keys": ["ctrl", "n"]}]
+            if target in ("incognito", "incognito window", "private window"):
+                return [{"action": "hotkey", "keys": ["ctrl", "shift", "n"]}]
             return [{"action": "open_app", "app": target}]
 
-        # ── Mouse Commands ────────────────────────────────────────────────────
-        if low in ("click", "left click", "single click", "click here", "tap"):
-            return [{"action": "click"}]
+        # ── Mouse Commands (with repeat support) ──────────────────────────────
+        if low in ("click", "left click", "single click", "click here", "tap", "click it", "press here"):
+            if repeat == 2:
+                return [{"action": "double_click"}]
+            return [{"action": "click"} for _ in range(repeat)]
         if low in ("double click", "double tap"):
             return [{"action": "double_click"}]
         if low in ("right click", "context menu", "right tap"):
@@ -236,47 +285,64 @@ class CommandRouter:
         if low in ("resume mouse", "unfreeze mouse", "start mouse"):
             return [{"action": "resume_mouse"}]
 
-        if low in ("scroll up", "up scroll"):
-            return [{"action": "scroll", "steps": 450}]
-        if low in ("scroll up a lot", "scroll way up", "big scroll up"):
-            return [{"action": "scroll", "steps": 1100}]
-        if low in ("scroll down", "down scroll"):
-            return [{"action": "scroll", "steps": -450}]
-        if low in ("scroll down a lot", "scroll way down", "big scroll down"):
-            return [{"action": "scroll", "steps": -1100}]
-        if low in ("scroll to top", "scroll top", "go to top"):
+        if low in ("scroll up", "up scroll", "scroll slightly up"):
+            return [{"action": "scroll", "steps": 450 * repeat}]
+        if low in ("scroll up a lot", "scroll way up", "big scroll up", "scroll faster up"):
+            return [{"action": "scroll", "steps": 1100 * repeat}]
+        if low in ("scroll down", "down scroll", "scroll slightly down"):
+            return [{"action": "scroll", "steps": -450 * repeat}]
+        if low in ("scroll down a lot", "scroll way down", "big scroll down", "scroll faster down"):
+            return [{"action": "scroll", "steps": -1100 * repeat}]
+        if low in ("scroll to top", "scroll top", "go to top", "top of page"):
             return [{"action": "hotkey", "keys": ["ctrl", "home"]}]
-        if low in ("scroll to bottom", "scroll bottom", "go to bottom"):
+        if low in ("scroll to bottom", "scroll bottom", "go to bottom", "bottom of page"):
             return [{"action": "hotkey", "keys": ["ctrl", "end"]}]
 
         if low in ("move left", "cursor left"):
-            return [{"action": "move_rel", "dx": -140, "dy": 0}]
+            return [{"action": "move_rel", "dx": -140 * repeat, "dy": 0}]
         if low in ("move right", "cursor right"):
-            return [{"action": "move_rel", "dx": 140, "dy": 0}]
+            return [{"action": "move_rel", "dx": 140 * repeat, "dy": 0}]
         if low in ("move up", "cursor up"):
-            return [{"action": "move_rel", "dx": 0, "dy": -140}]
+            return [{"action": "move_rel", "dx": 0, "dy": -140 * repeat}]
         if low in ("move down", "cursor down"):
-            return [{"action": "move_rel", "dx": 0, "dy": 140}]
+            return [{"action": "move_rel", "dx": 0, "dy": 140 * repeat}]
+
+        # ── Laptop Brightness ─────────────────────────────────────────────────
+        if low in ("brightness up", "increase brightness", "brighter"):
+            return [{"action": "brightness", "delta": 15 * repeat}]
+        if low in ("brightness down", "decrease brightness", "dimmer", "lower brightness"):
+            return [{"action": "brightness", "delta": -15 * repeat}]
 
         # ── Direct Hotkeys & Common Keyboard Shortcuts ────────────────────────
         SHORTCUTS: Dict[str, List[str]] = {
             "copy": ["ctrl", "c"],
             "copy that": ["ctrl", "c"],
+            "copy this": ["ctrl", "c"],
             "paste": ["ctrl", "v"],
             "paste it": ["ctrl", "v"],
             "paste here": ["ctrl", "v"],
+            "paste plain": ["ctrl", "shift", "v"],
+            "paste without formatting": ["ctrl", "shift", "v"],
             "cut": ["ctrl", "x"],
             "undo": ["ctrl", "z"],
             "redo": ["ctrl", "y"],
             "select all": ["ctrl", "a"],
+            "select everything": ["ctrl", "a"],
             "save": ["ctrl", "s"],
             "save file": ["ctrl", "s"],
+            "save as": ["ctrl", "shift", "s"],
             "find": ["ctrl", "f"],
             "new tab": ["ctrl", "t"],
             "close tab": ["ctrl", "w"],
             "reopen tab": ["ctrl", "shift", "t"],
             "next tab": ["ctrl", "tab"],
             "previous tab": ["ctrl", "shift", "tab"],
+            "address bar": ["ctrl", "l"],
+            "history": ["ctrl", "h"],
+            "downloads": ["ctrl", "j"],
+            "bookmarks": ["ctrl", "shift", "o"],
+            "developer tools": ["ctrl", "shift", "i"],
+            "dev tools": ["ctrl", "shift", "i"],
             "refresh": ["ctrl", "r"],
             "reload": ["ctrl", "r"],
             "reload page": ["ctrl", "r"],
@@ -287,10 +353,15 @@ class CommandRouter:
             "next window": ["alt", "tab"],
             "close window": ["alt", "f4"],
             "close app": ["alt", "f4"],
+            "close this": ["alt", "f4"],
             "minimize": ["win", "down"],
             "minimize window": ["win", "down"],
+            "minimize this": ["win", "down"],
             "maximize": ["win", "up"],
             "maximize window": ["win", "up"],
+            "maximize this": ["win", "up"],
+            "snap left": ["win", "left"],
+            "snap right": ["win", "right"],
             "show desktop": ["win", "d"],
             "task manager": ["ctrl", "shift", "esc"],
             "back": ["alt", "left"],
@@ -301,14 +372,27 @@ class CommandRouter:
             "take screenshot": ["win", "shift", "s"],
             "new window": ["ctrl", "n"],
             "incognito": ["ctrl", "shift", "n"],
+            "delete word": ["ctrl", "backspace"],
+            "delete last word": ["ctrl", "backspace"],
+            "select word": ["ctrl", "shift", "left"],
+            "emoji": ["win", "."],
+            "clipboard history": ["win", "v"],
+            "new desktop": ["ctrl", "win", "d"],
+            "next desktop": ["ctrl", "win", "right"],
+            "previous desktop": ["ctrl", "win", "left"],
         }
         if low in SHORTCUTS:
-            return [{"action": "hotkey", "keys": SHORTCUTS[low]}]
+            return [{"action": "hotkey", "keys": SHORTCUTS[low]} for _ in range(repeat)]
 
         if low in ("clear line", "delete line"):
             return [
                 {"action": "hotkey", "keys": ["ctrl", "a"]},
                 {"action": "key", "key": "backspace", "presses": 1},
+            ]
+        if low in ("select line",):
+            return [
+                {"action": "key", "key": "home", "presses": 1},
+                {"action": "hotkey", "keys": ["shift", "end"]},
             ]
 
         # ── Single Key Presses ────────────────────────────────────────────────
@@ -316,6 +400,7 @@ class CommandRouter:
             "enter": "enter",
             "press enter": "enter",
             "hit enter": "enter",
+            "submit": "enter",
             "return": "enter",
             "escape": "esc",
             "press escape": "esc",
@@ -329,11 +414,19 @@ class CommandRouter:
             "press backspace": "backspace",
             "delete": "delete",
             "press delete": "delete",
+            "home": "home",
+            "end": "end",
             "page up": "pageup",
             "page down": "pagedown",
+            "up arrow": "up",
+            "down arrow": "down",
+            "left arrow": "left",
+            "right arrow": "right",
             "volume up": "volumeup",
+            "increase volume": "volumeup",
             "louder": "volumeup",
             "volume down": "volumedown",
+            "decrease volume": "volumedown",
             "quieter": "volumedown",
             "mute": "volumemute",
             "unmute": "volumemute",
@@ -346,7 +439,7 @@ class CommandRouter:
             "previous song": "prevtrack",
         }
         if low in SINGLE_KEYS:
-            return [{"action": "key", "key": SINGLE_KEYS[low], "presses": 1}]
+            return [{"action": "key", "key": SINGLE_KEYS[low], "presses": repeat}]
 
         # "press <combo or key>" e.g. "press control c", "press alt f4", "press f5"
         m = re.match(r"^(?:press|hit|tap)\s+(.+)$", low)
@@ -354,23 +447,21 @@ class CommandRouter:
             expr = m.group(1).strip()
             parts = [p for p in re.split(r"[\s+]+", expr) if p]
             if len(parts) == 1:
-                return [{"action": "key", "key": parts[0], "presses": 1}]
-            # Check if multi-word single key like "page down" or "volume up"
+                return [{"action": "key", "key": parts[0], "presses": repeat}]
             if normalize_key(expr) in (
                 "pageup", "pagedown", "volumeup", "volumedown", "volumemute",
                 "capslock", "printscreen", "up", "down", "left", "right"
             ):
-                return [{"action": "key", "key": expr, "presses": 1}]
-            return [{"action": "hotkey", "keys": parts}]
+                return [{"action": "key", "key": expr, "presses": repeat}]
+            return [{"action": "hotkey", "keys": parts} for _ in range(repeat)]
 
         return None
 
     def _parse_chained_rules(self, text: str) -> Optional[List[Dict[str, Any]]]:
         """Split simple multi-step commands like 'copy and switch window and paste'."""
-        # Don't split inside dictation commands ("type apples and bananas")
-        if re.match(r"^(?:please\s+)?(?:type|write|dictate|enter\s+text|input|search|google|find)\b", text, flags=re.I):
+        if re.match(r"^(?:type|write|dictate|enter\s+text|input|search|google|find)\b", text, flags=re.I):
             return None
-        parts = [p.strip() for p in re.split(r"\s+(?:and\s+then|then|and)\s+", text, flags=re.I) if p.strip()]
+        parts = [p.strip(" .,") for p in re.split(r"(?:\s*,\s*(?:and\s+)?|\s+(?:and\s+then|then|and)\s+)", text, flags=re.I) if p.strip(" .,")]
         if len(parts) < 2:
             return None
         combined: List[Dict[str, Any]] = []
@@ -415,7 +506,6 @@ class CommandRouter:
         """Extract a JSON list of action dicts from raw LLM output."""
         if not raw:
             return []
-        # Strip optional markdown code fences
         cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE)
         start = cleaned.find("[")
         end = cleaned.rfind("]")
@@ -435,7 +525,7 @@ class CommandRouter:
         summaries: List[str] = []
         should_sleep = False
 
-        for step in actions[:10]:  # safety cap on chained actions
+        for step in actions[:12]:
             act = str(step.get("action", "")).lower().strip()
 
             if act == "click":
@@ -480,9 +570,21 @@ class CommandRouter:
             elif act == "open_app":
                 app = str(step.get("app", ""))
                 summaries.append(self.keyboard.open_app(app))
+            elif act == "open_url":
+                url = str(step.get("url", ""))
+                summaries.append(self.keyboard.open_url(url))
             elif act == "search_web":
                 query = str(step.get("query", ""))
                 summaries.append(self.keyboard.search_web(query))
+            elif act == "search_youtube":
+                query = str(step.get("query", ""))
+                summaries.append(self.keyboard.search_youtube(query))
+            elif act == "focus_window":
+                title = str(step.get("title", ""))
+                summaries.append(self.keyboard.focus_window(title))
+            elif act == "brightness":
+                delta = int(step.get("delta", 10))
+                summaries.append(self.keyboard.adjust_brightness(delta))
             elif act == "pause_mouse":
                 if self.on_pause_mouse:
                     self.on_pause_mouse(True)
@@ -496,6 +598,6 @@ class CommandRouter:
                 summaries.append("Jarvis Sleeping")
 
             if len(actions) > 1:
-                time.sleep(0.08)
+                time.sleep(0.06)
 
         return (" → ".join(summaries) if summaries else "Done"), should_sleep

@@ -1,6 +1,7 @@
 """
-voice_engine.py — Always-on Offline Wake-Word ("Hey Jarvis") & Voice Command Listener
-Uses Vosk (40MB offline speech model) + SoundDevice + CommandRouter.
+voice_engine.py — Hybrid Offline Voice Engine:
+  1. Vosk (40MB) runs continuously at minimal CPU for wake-word ("Hey Jarvis") + VAD segmentation.
+  2. Faster-Whisper (base.en int8) transcribes active commands in <1s with high accuracy.
 """
 import json
 import os
@@ -11,8 +12,9 @@ import time
 import urllib.request
 import zipfile
 from collections import deque
-from typing import Callable, Deque, Dict, List, Optional
+from typing import Deque, Dict, List, Optional
 
+import numpy as np
 import sounddevice as sd
 import vosk
 
@@ -36,9 +38,9 @@ def ensure_vosk_model() -> Optional[str]:
     zip_path = os.path.join(parent, "vosk-model-small-en-us-0.15.zip")
 
     try:
-        print("  [Voice] Downloading offline Vosk speech model (~40 MB)...", flush=True)
+        print("  [Voice] Downloading offline Vosk wake-word model (~40 MB)...", flush=True)
         urllib.request.urlretrieve(config.VOSK_MODEL_URL, zip_path)
-        print("  [Voice] Extracting speech model...", flush=True)
+        print("  [Voice] Extracting wake-word model...", flush=True)
         with zipfile.ZipFile(zip_path, "r") as zf:
             zf.extractall(parent)
         if os.path.exists(zip_path):
@@ -61,7 +63,7 @@ def _play_chime(kind: str):
                 winsound.Beep(740, 80)
                 winsound.Beep(1040, 110)
             elif kind == "ok":
-                winsound.Beep(920, 70)
+                winsound.Beep(920, 65)
             elif kind == "sleep":
                 winsound.Beep(660, 75)
                 winsound.Beep(440, 110)
@@ -76,8 +78,7 @@ def _play_chime(kind: str):
 class VoiceEngine:
     """
     Runs offline speech recognition in a background thread.
-    Listens passively for wake words ("Hey Jarvis"), wakes up, and dispatches
-    commands to CommandRouter.
+    Vosk detects "Hey Jarvis" & phrase boundaries; Faster-Whisper transcribes commands accurately.
     """
 
     def __init__(self, router: CommandRouter):
@@ -86,18 +87,20 @@ class VoiceEngine:
         self.state: str = "INITIALIZING"    # INITIALIZING | SLEEPING | AWAKE | PROCESSING | MUTED | DISABLED
         self.muted: bool = False
         self.wake_on_click: bool = config.WAKE_ON_CLICK
+        self.stt_engine: str = "loading"
         self.last_transcript: str = ""
         self.last_partial: str = ""
         self.last_command: str = "Say 'Hey Jarvis' to wake"
         self.last_source: str = ""
-        self.history: Deque[Dict[str, str]] = deque(maxlen=8)
+        self.history: Deque[Dict[str, str]] = deque(maxlen=10)
 
         self._awake_until: float = 0.0
         self._wake_announced_partial: bool = False
-        self._audio_q: queue.Queue = queue.Queue(maxsize=60)
+        self._audio_q: queue.Queue = queue.Queue(maxsize=100)
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
+        self._whisper_model = None
         self._tts_engine = None
 
         if config.TTS_ENABLED:
@@ -111,20 +114,12 @@ class VoiceEngine:
         except Exception:
             self._tts_engine = None
 
-    def _speak(self, text: str):
-        if not config.TTS_ENABLED or self._tts_engine is None:
-            return
-        try:
-            self._tts_engine.say(text)
-            self._tts_engine.runAndWait()
-        except Exception:
-            pass
-
     # ─── Lifecycle ────────────────────────────────────────────────────────────
 
     def start(self):
         if not config.VOICE_ENABLED:
             self.state = "DISABLED"
+            self.stt_engine = "disabled"
             self.last_command = "Voice disabled in config"
             return
 
@@ -230,6 +225,7 @@ class VoiceEngine:
                 "voice_state": self.state,
                 "muted": self.muted,
                 "wake_on_click": self.wake_on_click,
+                "stt_engine": self.stt_engine,
                 "wake_word": "Hey Jarvis",
                 "awake_seconds_left": round(remaining, 1),
                 "last_transcript": self.last_transcript,
@@ -241,7 +237,48 @@ class VoiceEngine:
                 "history": list(self.history),
             }
 
-    # ─── Audio & Vosk Loop ────────────────────────────────────────────────────
+    # ─── Audio, Vosk & Faster-Whisper Loop ────────────────────────────────────
+
+    def _load_whisper_async(self):
+        if not getattr(config, "WHISPER_ENABLED", True):
+            self.stt_engine = "Vosk Offline"
+            return
+        try:
+            from faster_whisper import WhisperModel
+            os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+            model = WhisperModel(
+                config.WHISPER_MODEL,
+                device="cpu",
+                compute_type=config.WHISPER_COMPUTE_TYPE,
+                cpu_threads=config.WHISPER_CPU_THREADS,
+            )
+            self._whisper_model = model
+            self.stt_engine = f"Whisper {config.WHISPER_MODEL} + Vosk"
+            print(f"  [Voice] High-accuracy Whisper '{config.WHISPER_MODEL}' ready!", flush=True)
+        except Exception as exc:
+            self._whisper_model = None
+            self.stt_engine = "Vosk Offline"
+            print(f"  [Voice] Whisper unavailable ({exc}), using Vosk fallback.", flush=True)
+
+    def _transcribe_whisper(self, pcm_bytes: bytes) -> str:
+        """Transcribe an int16 16kHz mono PCM buffer using faster-whisper."""
+        if self._whisper_model is None or len(pcm_bytes) < 3200:
+            return ""
+        audio_np = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+        # Skip silent buffers
+        if float(np.max(np.abs(audio_np))) < 0.008:
+            return ""
+        segments, _ = self._whisper_model.transcribe(
+            audio_np,
+            language="en",
+            beam_size=config.WHISPER_BEAM_SIZE,
+            initial_prompt=config.WHISPER_PROMPT,
+            condition_on_previous_text=False,
+            vad_filter=False,
+            no_speech_threshold=0.6,
+        )
+        text = " ".join(seg.text.strip() for seg in segments).strip()
+        return text
 
     def _audio_callback(self, indata, frames, time_info, status):
         if self._stop_event.is_set() or self.muted:
@@ -256,6 +293,7 @@ class VoiceEngine:
         model_path = ensure_vosk_model()
         if not model_path:
             self.state = "DISABLED"
+            self.stt_engine = "disabled"
             self.last_command = "Speech model unavailable"
             return
 
@@ -264,51 +302,103 @@ class VoiceEngine:
             recognizer = vosk.KaldiRecognizer(model, config.VOICE_SAMPLE_RATE)
         except Exception as exc:
             self.state = "DISABLED"
+            self.stt_engine = "disabled"
             self.last_command = f"Vosk init error: {exc}"
             return
 
+        # Load Whisper in parallel so wake word starts immediately without delay
+        self.stt_engine = "Vosk (loading Whisper...)"
+        threading.Thread(target=self._load_whisper_async, daemon=True).start()
+
         self.state = "SLEEPING" if not self.muted else "MUTED"
         self.last_command = "Say 'Hey Jarvis' to wake"
-        print("  [Voice] Offline speech model loaded. Say 'Hey Jarvis' anytime!", flush=True)
+        print("  [Voice] Wake-word listener active. Say 'Hey Jarvis' anytime!", flush=True)
+
+        # Rolling pre-roll (6 x 125ms = 0.75s) + active utterance buffer (up to 15s)
+        pre_roll: Deque[bytes] = deque(maxlen=6)
+        speech_buffer: List[bytes] = []
+        speech_active = False
+        MAX_SPEECH_CHUNKS = 120
 
         try:
             with sd.RawInputStream(
                 samplerate=config.VOICE_SAMPLE_RATE,
-                blocksize=4000,
+                blocksize=2000,
                 device=config.VOICE_DEVICE_INDEX,
                 dtype="int16",
                 channels=1,
                 callback=self._audio_callback,
             ):
                 while not self._stop_event.is_set():
-                    # Check awake timeout
                     if self.state == "AWAKE" and time.time() > self._awake_until:
                         self.sleep()
 
                     try:
-                        chunk = self._audio_q.get(timeout=0.15)
+                        chunk = self._audio_q.get(timeout=0.12)
                     except queue.Empty:
                         continue
 
                     if self.muted:
+                        speech_active = False
+                        speech_buffer.clear()
                         continue
 
                     if recognizer.AcceptWaveform(chunk):
                         res = json.loads(recognizer.Result())
-                        text = res.get("text", "").strip()
+                        vosk_text = res.get("text", "").strip()
+                        had_partial_wake = self._wake_announced_partial
                         self._wake_announced_partial = False
+
+                        pcm_bytes = (b"".join(speech_buffer) + chunk) if speech_active else b""
+                        speech_active = False
+                        speech_buffer.clear()
+
                         with self._lock:
                             self.last_partial = ""
-                        if text:
-                            self._process_utterance(text)
+
+                        is_relevant = (
+                            self.state == "AWAKE"
+                            or had_partial_wake
+                            or self._contains_wake_word(vosk_text)
+                        )
+                        if not is_relevant:
+                            continue
+
+                        # Skip heavy Whisper transcription if user ONLY said wake word
+                        found_wake_v, rem_v = self._strip_wake_word(vosk_text)
+                        if found_wake_v and not rem_v and len(vosk_text.split()) <= 3:
+                            self._process_utterance(vosk_text)
+                            continue
+
+                        final_text = vosk_text
+                        if self._whisper_model is not None and pcm_bytes:
+                            whisper_text = self._transcribe_whisper(pcm_bytes)
+                            if whisper_text:
+                                final_text = whisper_text
+
+                        if final_text:
+                            self._process_utterance(final_text)
                     else:
                         partial = json.loads(recognizer.PartialResult()).get("partial", "").strip()
                         with self._lock:
                             self.last_partial = partial
-                        if partial and self.state == "SLEEPING" and not self._wake_announced_partial:
-                            if self._contains_wake_word(partial):
-                                self._wake_announced_partial = True
-                                self.wake(reason="Hey Jarvis")
+
+                        if partial:
+                            if not speech_active:
+                                speech_buffer = list(pre_roll)
+                                speech_active = True
+                            if len(speech_buffer) < MAX_SPEECH_CHUNKS:
+                                speech_buffer.append(chunk)
+
+                            if self.state == "SLEEPING" and not self._wake_announced_partial:
+                                if self._contains_wake_word(partial):
+                                    self._wake_announced_partial = True
+                                    self.wake(reason="Hey Jarvis")
+                        else:
+                            if not speech_active:
+                                pre_roll.append(chunk)
+                            elif len(speech_buffer) < MAX_SPEECH_CHUNKS:
+                                speech_buffer.append(chunk)
         except Exception as exc:
             print(f"  [Voice] Microphone stream error: {exc}", flush=True)
             self.state = "DISABLED"
@@ -318,7 +408,7 @@ class VoiceEngine:
 
     @staticmethod
     def _contains_wake_word(text: str) -> bool:
-        low = text.lower().strip()
+        low = re.sub(r"[^\w\s]", " ", text.lower()).strip()
         for w in config.WAKE_WORDS:
             if re.search(rf"\b{re.escape(w)}\b", low):
                 return True
@@ -328,16 +418,19 @@ class VoiceEngine:
     def _strip_wake_word(text: str) -> tuple:
         """
         Returns (found_wake_word: bool, remainder: str).
-        Handles phrases like "hey jarvis scroll down" -> (True, "scroll down").
+        Handles Whisper punctuation like "Hey Jarvis, scroll down." -> (True, "scroll down.").
         """
-        low = text.lower().strip()
-        # Sort longest wake words first so "hey jarvis" matches before "jarvis"
+        raw = text.strip()
+        low = raw.lower()
         for w in sorted(config.WAKE_WORDS, key=len, reverse=True):
-            m = re.search(rf"\b{re.escape(w)}\b[\s,.:;!?-]*(.*)$", low)
+            # Allow optional punctuation between words in wake phrase (e.g. "hey, jarvis")
+            pattern = r"\s*[,.\s]+\s*".join(re.escape(tok) for tok in w.split())
+            m = re.search(rf"\b{pattern}\b[\s,.:;!?-]*(.*)$", low)
             if m:
-                remainder = m.group(1).strip()
+                start_of_rem = m.start(1)
+                remainder = raw[start_of_rem:].strip()
                 return True, remainder
-        return False, text.strip()
+        return False, raw
 
     def _process_utterance(self, text: str):
         found_wake, remainder = self._strip_wake_word(text)
@@ -349,7 +442,6 @@ class VoiceEngine:
                 with self._lock:
                     self._awake_until = time.time() + config.VOICE_ACTIVE_TIMEOUT_SEC
             if not remainder:
-                # User only said "Hey Jarvis" — stay awake for next command / click
                 return
             print(f"  [Jarvis] Heard: '{remainder}'", flush=True)
             res = self.execute_text_command(remainder)

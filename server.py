@@ -24,6 +24,7 @@ gesture_state: dict = {
     "voice_state": "SLEEPING",
     "muted": False,
     "wake_on_click": False,
+    "stt_engine": "loading",
     "wake_word": "Hey Jarvis",
     "awake_seconds_left": 0.0,
     "last_transcript": "",
