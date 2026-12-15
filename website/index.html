@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-<title>Gesture Mouse Control — Live Dashboard</title>
+<title>Jarvis — Gesture &amp; Voice Control Dashboard</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;900&display=swap" rel="stylesheet"/>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 :root{
-  --bg:#080c14;--card:#0e1420;--border:#1e2a40;
-  --accent:#00e5b4;--accent2:#7c6eff;--warn:#ff8c42;--danger:#5a5aff;
-  --text:#e2e8f0;--dim:#4a5568;--dim2:#2d3748;
+  --bg:#080c14;--card:#0e1420;--card2:#121a29;--border:#1e2a40;
+  --accent:#00e5b4;--accent2:#7c6eff;--warn:#ff8c42;--danger:#ff5a6e;
+  --text:#e2e8f0;--dim:#718096;--dim2:#2d3748;
 }
 body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-height:100vh;overflow-x:hidden}
 
@@ -23,48 +23,105 @@ body::before{
 }
 
 /* ── Header ── */
-header{position:relative;z-index:1;padding:2rem 2.5rem 1rem;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border)}
+header{position:relative;z-index:1;padding:1.5rem 2.5rem 1rem;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);flex-wrap:wrap;gap:1rem}
 .logo{display:flex;align-items:center;gap:.75rem}
-.logo-icon{width:40px;height:40px;background:linear-gradient(135deg,var(--accent),var(--accent2));border-radius:12px;display:grid;place-items:center;font-size:1.2rem}
+.logo-icon{width:42px;height:42px;background:linear-gradient(135deg,var(--accent),var(--accent2));border-radius:12px;display:grid;place-items:center;font-size:1.25rem}
 .logo h1{font-size:1.25rem;font-weight:700;letter-spacing:-.02em}
-.logo p{font-size:.72rem;color:var(--dim);margin-top:.1rem}
+.logo p{font-size:.74rem;color:var(--dim);margin-top:.1rem}
 
-.status-pill{display:flex;align-items:center;gap:.5rem;padding:.4rem 1rem;border-radius:999px;border:1px solid var(--border);font-size:.8rem;font-weight:600;transition:.3s}
+.header-right{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
+.status-pill{display:flex;align-items:center;gap:.5rem;padding:.4rem 1rem;border-radius:999px;border:1px solid var(--border);font-size:.78rem;font-weight:600;transition:.3s}
 .status-pill.connected{border-color:var(--accent);color:var(--accent)}
 .status-pill.disconnected{border-color:var(--dim);color:var(--dim)}
+.status-pill.llm-ready{border-color:var(--accent2);color:#a89cff}
 .pulse{width:8px;height:8px;border-radius:50%;background:currentColor}
 .pulse.live{animation:pulse 1.4s ease infinite}
 @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.8)}}
 
 /* ── Live bar ── */
-.live-bar{position:relative;z-index:1;margin:1.5rem 2.5rem;padding:1rem 1.5rem;
+.live-bar{position:relative;z-index:1;margin:1.25rem 2.5rem;padding:1rem 1.5rem;
   background:var(--card);border:1px solid var(--border);border-radius:16px;
   display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap}
-.live-label{font-size:.7rem;font-weight:600;text-transform:uppercase;letter-spacing:.12em;color:var(--dim)}
-.live-gesture{font-size:1.4rem;font-weight:900;color:var(--accent);letter-spacing:-.03em;transition:.3s}
+.live-label{font-size:.68rem;font-weight:600;text-transform:uppercase;letter-spacing:.12em;color:var(--dim)}
+.live-gesture{font-size:1.35rem;font-weight:900;color:var(--accent);letter-spacing:-.03em;transition:.3s}
 .live-fps{margin-left:auto;font-size:.85rem;color:var(--dim);font-weight:600}
 .fps-val{color:var(--text);font-size:1rem;font-weight:700}
 .paused-badge{padding:.25rem .75rem;border-radius:6px;background:var(--warn);color:#000;font-size:.72rem;font-weight:700;letter-spacing:.1em;display:none}
 
+/* ── Jarvis Voice Panel ── */
+.jarvis-panel{position:relative;z-index:1;margin:0 2.5rem 1.5rem;padding:1.35rem 1.5rem;
+  background:linear-gradient(145deg,rgba(14,20,32,.98),rgba(20,28,46,.95));
+  border:1px solid var(--border);border-radius:20px;transition:.35s}
+.jarvis-panel.awake{border-color:var(--accent);box-shadow:0 0 36px -14px rgba(0,229,180,.5)}
+.jarvis-panel.processing{border-color:var(--accent2);box-shadow:0 0 36px -14px rgba(124,110,255,.55)}
+
+.jarvis-top{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1rem}
+.jarvis-id{display:flex;align-items:center;gap:.9rem}
+.orb{width:38px;height:38px;border-radius:50%;background:radial-gradient(circle at 30% 30%, #4a5568, #1a202c);border:2px solid var(--border);transition:.35s;flex-shrink:0}
+.jarvis-panel.awake .orb{background:radial-gradient(circle at 30% 30%, #6fffe0, #00b894);border-color:#fff;animation:orb-pulse 1.2s ease infinite}
+.jarvis-panel.processing .orb{background:radial-gradient(circle at 30% 30%, #b5acff, #7c6eff);border-color:#fff;animation:orb-pulse .7s ease infinite}
+@keyframes orb-pulse{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(0,229,180,.5)}50%{transform:scale(1.08);box-shadow:0 0 22px 4px rgba(0,229,180,.3)}}
+
+.jarvis-state-text{font-size:1.05rem;font-weight:800;letter-spacing:-.01em}
+.jarvis-sub{font-size:.78rem;color:var(--dim);margin-top:.15rem}
+
+.btn-row{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
+.btn{background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:10px;
+  padding:.5rem .85rem;font-size:.78rem;font-weight:600;cursor:pointer;transition:.2s;font-family:inherit}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:rgba(0,229,180,.14);border-color:var(--accent);color:var(--accent)}
+.btn.active-warn{background:rgba(255,140,66,.15);border-color:var(--warn);color:var(--warn)}
+.btn.active-danger{background:rgba(255,90,110,.15);border-color:var(--danger);color:var(--danger)}
+
+.jarvis-body{display:grid;grid-template-columns:1.3fr 1fr;gap:1.25rem}
+@media(max-width:860px){.jarvis-body{grid-template-columns:1fr}}
+
+.transcript-box{background:rgba(8,12,20,.7);border:1px solid var(--border);border-radius:12px;padding:.9rem 1rem}
+.transcript-row{display:flex;justify-content:space-between;align-items:center;gap:.75rem;margin-bottom:.45rem}
+.heard-text{font-size:.92rem;font-weight:600;color:var(--text)}
+.result-text{font-size:.82rem;color:var(--accent);margin-top:.25rem}
+.source-tag{font-size:.66rem;text-transform:uppercase;letter-spacing:.1em;padding:.15rem .5rem;border-radius:999px;border:1px solid var(--border);color:var(--dim)}
+
+.cmd-form{display:flex;gap:.5rem;margin-top:.75rem}
+.cmd-input{flex:1;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:.55rem .8rem;font-size:.82rem;font-family:inherit;outline:none}
+.cmd-input:focus{border-color:var(--accent)}
+
+.history-box{background:rgba(8,12,20,.7);border:1px solid var(--border);border-radius:12px;padding:.85rem 1rem;max-height:145px;overflow-y:auto}
+.history-item{font-size:.76rem;padding:.3rem 0;border-bottom:1px solid rgba(30,42,64,.6);display:flex;justify-content:space-between;gap:.6rem}
+.history-item:last-child{border-bottom:none}
+.history-heard{color:var(--text);font-weight:600}
+.history-res{color:var(--dim);text-align:right}
+
+/* ── Section titles ── */
+.section-title{position:relative;z-index:1;padding:0 2.5rem;margin:0 0 .9rem;font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.14em;color:var(--dim)}
+
 /* ── Grid ── */
-.grid{position:relative;z-index:1;padding:0 2.5rem 3rem;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:1.25rem}
+.grid{position:relative;z-index:1;padding:0 2.5rem 2.25rem;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:1.1rem}
 
 /* ── Gesture card ── */
 .card{
   background:var(--card);border:1px solid var(--border);border-radius:20px;
-  padding:1.75rem 1.5rem;cursor:default;transition:.35s;position:relative;overflow:hidden
+  padding:1.45rem 1.35rem;cursor:default;transition:.35s;position:relative;overflow:hidden
 }
 .card::before{content:'';position:absolute;inset:0;border-radius:20px;opacity:0;transition:.35s;pointer-events:none}
 .card.active{border-color:var(--accent-c,var(--accent));box-shadow:0 0 40px -10px var(--accent-c,var(--accent))}
 .card.active::before{opacity:.06;background:var(--accent-c,var(--accent))}
 
-.card-tag{font-size:.65rem;font-weight:700;text-transform:uppercase;letter-spacing:.15em;color:var(--dim);margin-bottom:1rem}
-.hand-wrap{height:100px;display:grid;place-items:center;margin-bottom:1.25rem}
+.card-tag{font-size:.65rem;font-weight:700;text-transform:uppercase;letter-spacing:.15em;color:var(--dim);margin-bottom:.85rem}
+.hand-wrap{height:92px;display:grid;place-items:center;margin-bottom:1rem}
 svg.hand{filter:drop-shadow(0 4px 20px var(--accent-c,var(--accent)));transition:.35s;overflow:visible}
 .card.active svg.hand{filter:drop-shadow(0 0 30px var(--accent-c,var(--accent)))}
 
-.card h2{font-size:1.1rem;font-weight:700;margin-bottom:.4rem}
-.card p{font-size:.8rem;color:var(--dim);line-height:1.55}
+.card h2{font-size:1.02rem;font-weight:700;margin-bottom:.35rem}
+.card p{font-size:.78rem;color:var(--dim);line-height:1.5}
+
+/* ── Voice Cheat Sheet ── */
+.cheatsheet{position:relative;z-index:1;padding:0 2.5rem 2.75rem;display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:1.1rem}
+.cheat-card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:1.15rem 1.25rem}
+.cheat-card h3{font-size:.9rem;font-weight:700;color:var(--accent);margin-bottom:.6rem}
+.cheat-card ul{list-style:none;display:flex;flex-direction:column;gap:.4rem}
+.cheat-card li{font-size:.78rem;color:var(--dim);line-height:1.45}
+.cheat-card code{background:rgba(0,229,180,.08);color:var(--text);padding:.1rem .38rem;border-radius:5px;font-size:.74rem}
 
 /* ── Animations on active ── */
 .card.active .anim-move   {animation:move-anim 1s ease infinite alternate}
@@ -80,7 +137,7 @@ svg.hand{filter:drop-shadow(0 4px 20px var(--accent-c,var(--accent)));transition
 @keyframes drag{0%{transform:translate(0,0)}50%{transform:translate(18px,10px)}100%{transform:translate(0,0)}}
 
 /* ── Footer ── */
-footer{position:relative;z-index:1;text-align:center;padding:1.5rem;border-top:1px solid var(--border);font-size:.75rem;color:var(--dim)}
+footer{position:relative;z-index:1;text-align:center;padding:1.4rem;border-top:1px solid var(--border);font-size:.75rem;color:var(--dim)}
 </style>
 </head>
 <body>
@@ -89,31 +146,76 @@ footer{position:relative;z-index:1;text-align:center;padding:1.5rem;border-top:1
   <div class="logo">
     <div class="logo-icon">🖐</div>
     <div>
-      <h1>Gesture Mouse Control</h1>
-      <p>Live hand-tracking dashboard</p>
+      <h1>Jarvis Gesture &amp; Voice Control</h1>
+      <p>Hand Mouse + Offline Voice &amp; Local AI Keyboard Control</p>
     </div>
   </div>
-  <div class="status-pill disconnected" id="statusPill">
-    <div class="pulse" id="pulseDot"></div>
-    <span id="statusText">Connecting…</span>
+  <div class="header-right">
+    <div class="status-pill llm-ready" id="llmPill">
+      <div class="pulse" id="llmDot"></div>
+      <span id="llmText">Local LLM: Checking…</span>
+    </div>
+    <div class="status-pill disconnected" id="statusPill">
+      <div class="pulse" id="pulseDot"></div>
+      <span id="statusText">Connecting…</span>
+    </div>
   </div>
 </header>
 
 <div class="live-bar">
   <div>
-    <div class="live-label">Active Gesture</div>
+    <div class="live-label">Active Hand Gesture</div>
     <div class="live-gesture" id="liveGesture">—</div>
   </div>
   <div>
-    <div class="live-label">Status</div>
+    <div class="live-label">Mouse Status</div>
     <div id="liveLabel" style="font-size:.9rem;font-weight:600;color:var(--text)">Waiting…</div>
   </div>
-  <span class="paused-badge" id="pausedBadge">PAUSED</span>
+  <span class="paused-badge" id="pausedBadge">MOUSE PAUSED</span>
   <div class="live-fps">
     <span class="live-label">FPS &nbsp;</span><span class="fps-val" id="liveFps">—</span>
   </div>
 </div>
 
+<!-- ── Jarvis Voice & Keyboard Panel ── -->
+<section class="jarvis-panel" id="jarvisPanel">
+  <div class="jarvis-top">
+    <div class="jarvis-id">
+      <div class="orb"></div>
+      <div>
+        <div class="jarvis-state-text" id="voiceStateText">Jarvis: Sleeping</div>
+        <div class="jarvis-sub" id="voiceSubText">Say <strong>"Hey Jarvis"</strong> to wake up, then click anywhere and speak any command.</div>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="btn primary" id="btnWake" onclick="toggleWake()">🎙️ Wake Jarvis</button>
+      <button class="btn" id="btnMute" onclick="toggleMute()">🔊 Mic On</button>
+      <button class="btn" id="btnWakeClick" onclick="toggleWakeOnClick()">🖱️ Wake on Click: OFF</button>
+      <button class="btn" id="btnPauseMouse" onclick="togglePauseMouse()">⏸ Pause Mouse</button>
+    </div>
+  </div>
+
+  <div class="jarvis-body">
+    <div class="transcript-box">
+      <div class="transcript-row">
+        <span class="live-label">Last Voice / Command</span>
+        <span class="source-tag" id="sourceTag">READY</span>
+      </div>
+      <div class="heard-text" id="heardText">—</div>
+      <div class="result-text" id="cmdResultText">Say "Hey Jarvis" to wake</div>
+      <form class="cmd-form" onsubmit="sendTestCommand(event)">
+        <input class="cmd-input" id="cmdInput" type="text" placeholder="Type a command to test (e.g. 'open notepad', 'type hello world', 'copy')…"/>
+        <button class="btn primary" type="submit">Run</button>
+      </form>
+    </div>
+    <div class="history-box">
+      <div class="live-label" style="margin-bottom:.45rem">Recent Actions</div>
+      <div id="historyList"><div style="font-size:.76rem;color:var(--dim)">No voice commands run yet.</div></div>
+    </div>
+  </div>
+</section>
+
+<div class="section-title">Hand Mouse Gestures</div>
 <div class="grid">
 
   <!-- MOVE -->
@@ -122,15 +224,10 @@ footer{position:relative;z-index:1;text-align:center;padding:1.5rem;border-top:1
     <div class="hand-wrap">
       <svg class="hand anim-move" width="70" height="100" viewBox="0 0 70 100">
         <g fill="#00e5b4">
-          <!-- palm -->
           <rect x="18" y="55" width="34" height="32" rx="8" opacity=".25"/>
-          <!-- index finger up -->
           <rect x="29" y="12" width="12" height="46" rx="6"/>
-          <!-- middle down -->
           <rect x="43" y="38" width="11" height="32" rx="5" opacity=".3"/>
-          <!-- ring down -->
           <rect x="16" y="40" width="11" height="30" rx="5" opacity=".3"/>
-          <!-- arrow -->
           <path d="M35 6 L28 16 L32 14 L32 22 L38 22 L38 14 L42 16Z" fill="#00e5b4"/>
         </g>
       </svg>
@@ -146,11 +243,8 @@ footer{position:relative;z-index:1;text-align:center;padding:1.5rem;border-top:1
       <svg class="hand anim-click" width="70" height="100" viewBox="0 0 70 100">
         <g fill="#5a5aff">
           <rect x="18" y="55" width="34" height="32" rx="8" opacity=".25"/>
-          <!-- index -->
           <rect x="29" y="22" width="11" height="36" rx="5"/>
-          <!-- thumb -->
           <rect x="12" y="40" width="28" height="10" rx="5"/>
-          <!-- pinch dot -->
           <circle cx="32" cy="38" r="6" fill="#fff" opacity=".9"/>
           <circle cx="32" cy="38" r="3" fill="#5a5aff"/>
         </g>
@@ -167,11 +261,8 @@ footer{position:relative;z-index:1;text-align:center;padding:1.5rem;border-top:1
       <svg class="hand anim-rclick" width="70" height="100" viewBox="0 0 70 100">
         <g fill="#ff8c42">
           <rect x="18" y="58" width="34" height="30" rx="8" opacity=".25"/>
-          <!-- index -->
           <rect x="27" y="18" width="11" height="42" rx="5"/>
-          <!-- middle -->
           <rect x="40" y="18" width="11" height="42" rx="5"/>
-          <!-- touch dots -->
           <circle cx="32" cy="20" r="5" fill="#fff" opacity=".9"/>
           <circle cx="45" cy="20" r="5" fill="#fff" opacity=".9"/>
           <line x1="37" y1="20" x2="40" y2="20" stroke="#ff8c42" stroke-width="2"/>
@@ -189,21 +280,17 @@ footer{position:relative;z-index:1;text-align:center;padding:1.5rem;border-top:1
       <svg class="hand anim-scroll" width="70" height="100" viewBox="0 0 70 100">
         <g fill="#7c6eff">
           <rect x="18" y="60" width="34" height="28" rx="8" opacity=".25"/>
-          <!-- index -->
           <rect x="27" y="22" width="11" height="40" rx="5"/>
-          <!-- middle spread -->
           <rect x="41" y="22" width="11" height="40" rx="5"/>
-          <!-- arrows -->
           <path d="M22 18 L18 26 L21 24 L21 30 L23 30 L23 24 L26 26Z" fill="#7c6eff"/>
           <path d="M48 18 L44 26 L47 24 L47 30 L49 30 L49 24 L52 26Z" fill="#7c6eff"/>
         </g>
       </svg>
     </div>
     <h2>Scroll</h2>
-    <p><strong>Index + middle spread apart</strong> (not touching). Move hand up/down to scroll.</p>
+    <p><strong>Index + middle spread apart</strong>. Move hand up/down to scroll.</p>
   </div>
 
-  <!-- SCROLL DOWN alias -->
   <div class="card" id="card-SCROLL_DOWN" style="--accent-c:#7c6eff;display:none"></div>
 
   <!-- DRAG -->
@@ -217,13 +304,12 @@ footer{position:relative;z-index:1;text-align:center;padding:1.5rem;border-top:1
           <rect x="12" y="40" width="28" height="10" rx="5"/>
           <circle cx="32" cy="38" r="6" fill="#fff" opacity=".9"/>
           <circle cx="32" cy="38" r="3" fill="#e879f9"/>
-          <!-- drag arrow -->
           <path d="M44 50 L56 62 L52 58 L56 62 L52 66Z" stroke="#e879f9" stroke-width="2" fill="none"/>
         </g>
       </svg>
     </div>
-    <h2>Click & Drag</h2>
-    <p><strong>Pinch and hold</strong> index + thumb for 12+ frames to start dragging. Release to drop.</p>
+    <h2>Click &amp; Drag</h2>
+    <p><strong>Pinch and hold</strong> index + thumb for 12+ frames to drag. Release to drop.</p>
   </div>
 
   <!-- IDLE -->
@@ -245,7 +331,40 @@ footer{position:relative;z-index:1;text-align:center;padding:1.5rem;border-top:1
 
 </div>
 
-<footer>Hand Gesture Mouse Control &nbsp;·&nbsp; MediaPipe + OpenCV + PyAutoGUI &nbsp;·&nbsp; Polling <code>localhost:5000/api/gesture</code></footer>
+<div class="section-title">Jarvis Voice &amp; Keyboard Commands (Say "Hey Jarvis" first)</div>
+<div class="cheatsheet">
+  <div class="cheat-card">
+    <h3>⌨️ Typing &amp; Editing</h3>
+    <ul>
+      <li><code>type hello world</code> — types into clicked field</li>
+      <li><code>type cats and press enter</code> — types &amp; submits</li>
+      <li><code>copy</code> / <code>paste</code> / <code>cut</code> / <code>undo</code></li>
+      <li><code>select all</code> / <code>save</code> / <code>clear line</code></li>
+      <li><code>press enter</code> / <code>backspace</code> / <code>tab</code> / <code>escape</code></li>
+    </ul>
+  </div>
+  <div class="cheat-card">
+    <h3>🖱️ Voice Mouse Control</h3>
+    <ul>
+      <li><code>click</code> / <code>double click</code> / <code>right click</code></li>
+      <li><code>scroll up</code> / <code>scroll down</code> / <code>scroll to top</code></li>
+      <li><code>move left</code> / <code>move right</code> / <code>drag</code> / <code>drop</code></li>
+      <li><code>pause mouse</code> / <code>resume mouse</code></li>
+    </ul>
+  </div>
+  <div class="cheat-card">
+    <h3>🌐 Apps, Browser &amp; AI</h3>
+    <ul>
+      <li><code>open notepad</code> / <code>calculator</code> / <code>chrome</code></li>
+      <li><code>new tab</code> / <code>close tab</code> / <code>switch window</code></li>
+      <li><code>search for python tutorials</code></li>
+      <li><code>volume up</code> / <code>mute</code> / <code>screenshot</code></li>
+      <li>Natural commands powered by <strong>Qwen3 1.7B</strong></li>
+    </ul>
+  </div>
+</div>
+
+<footer>Jarvis Gesture &amp; Voice Control &nbsp;·&nbsp; MediaPipe + OpenCV + Vosk + Local Ollama LLM + PyAutoGUI &nbsp;·&nbsp; Polling <code>localhost:5000/api/gesture</code></footer>
 
 <script>
 const GESTURE_LABELS = {
@@ -259,11 +378,11 @@ const GESTURE_LABELS = {
   NONE:        "No hand detected",
 };
 
-// Cards that map to SCROLL_DOWN share SCROLL_UP card
 const CARD_MAP = {SCROLL_DOWN:"SCROLL_UP"};
 
 let lastGesture = null;
 let missCount   = 0;
+let currentVoiceState = "SLEEPING";
 
 function setCard(gesture) {
   document.querySelectorAll(".card").forEach(c => c.classList.remove("active"));
@@ -279,12 +398,103 @@ function setStatus(connected) {
   if (connected) {
     pill.className = "status-pill connected";
     dot.className  = "pulse live";
-    txt.textContent = "Live";
+    txt.textContent = "Camera Live";
   } else {
     pill.className = "status-pill disconnected";
     dot.className  = "pulse";
     txt.textContent = "Disconnected";
   }
+}
+
+function renderVoiceUI(data) {
+  const panel = document.getElementById("jarvisPanel");
+  const vState = data.voice_state || "SLEEPING";
+  currentVoiceState = vState;
+
+  panel.className = "jarvis-panel" +
+    (vState === "AWAKE" ? " awake" : vState === "PROCESSING" ? " processing" : "");
+
+  const stateLabel = {
+    AWAKE:        `Jarvis: AWAKE — Listening (${data.awake_seconds_left || 0}s)`,
+    PROCESSING:   "Jarvis: Thinking & Executing…",
+    SLEEPING:     "Jarvis: Sleeping (Say 'Hey Jarvis')",
+    MUTED:        "Jarvis: Microphone Muted",
+    DISABLED:     "Jarvis: Voice Disabled",
+    INITIALIZING: "Jarvis: Loading Offline Speech Model…",
+  }[vState] || vState;
+  document.getElementById("voiceStateText").textContent = stateLabel;
+
+  const btnWake = document.getElementById("btnWake");
+  btnWake.textContent = (vState === "AWAKE") ? "😴 Put to Sleep" : "🎙️ Wake Jarvis";
+
+  const btnMute = document.getElementById("btnMute");
+  btnMute.textContent = data.muted ? "🔇 Mic Muted" : "🔊 Mic On";
+  btnMute.className = "btn" + (data.muted ? " active-danger" : "");
+
+  const btnClick = document.getElementById("btnWakeClick");
+  btnClick.textContent = data.wake_on_click ? "🖱️ Wake on Click: ON" : "🖱️ Wake on Click: OFF";
+  btnClick.className = "btn" + (data.wake_on_click ? " primary" : "");
+
+  const btnPause = document.getElementById("btnPauseMouse");
+  btnPause.textContent = data.paused ? "▶ Resume Mouse" : "⏸ Pause Mouse";
+  btnPause.className = "btn" + (data.paused ? " active-warn" : "");
+
+  const heard = data.last_partial ? `Hearing: "${data.last_partial}"` : (data.last_transcript || "—");
+  document.getElementById("heardText").textContent = heard;
+  document.getElementById("cmdResultText").textContent = data.last_command || "—";
+  document.getElementById("sourceTag").textContent = (data.last_source || "ready").toUpperCase();
+
+  // LLM badge
+  const llmTxt = document.getElementById("llmText");
+  const llmStatus = data.llm_status || "offline";
+  const modelName = data.llm_model || "LLM";
+  if (llmStatus === "ready") {
+    llmTxt.textContent = `Local AI: ${modelName} Ready`;
+  } else if (llmStatus === "starting" || llmStatus === "checking") {
+    llmTxt.textContent = `Local AI: Starting ${modelName}…`;
+  } else {
+    llmTxt.textContent = "Local AI: Rule Engine Mode";
+  }
+
+  // History
+  const histEl = document.getElementById("historyList");
+  const hist = data.history || [];
+  if (hist.length === 0) {
+    histEl.innerHTML = '<div style="font-size:.76rem;color:var(--dim)">No voice commands run yet.</div>';
+  } else {
+    histEl.innerHTML = hist.map(item =>
+      `<div class="history-item"><span class="history-heard">"${escapeHtml(item.heard)}"</span><span class="history-res">${escapeHtml(item.result)}</span></div>`
+    ).join("");
+  }
+}
+
+function escapeHtml(s) {
+  return String(s || "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function postAction(url, body) {
+  await fetch(url, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: body ? JSON.stringify(body) : "{}"
+  });
+  poll();
+}
+
+function toggleWake() {
+  postAction(currentVoiceState === "AWAKE" ? "/api/voice/sleep" : "/api/voice/wake");
+}
+function toggleMute() { postAction("/api/voice/toggle_mute"); }
+function toggleWakeOnClick() { postAction("/api/voice/toggle_wake_on_click"); }
+function togglePauseMouse() { postAction("/api/mouse/toggle_pause"); }
+
+async function sendTestCommand(e) {
+  e.preventDefault();
+  const inp = document.getElementById("cmdInput");
+  const txt = inp.value.trim();
+  if (!txt) return;
+  inp.value = "";
+  await postAction("/api/command", {text: txt});
 }
 
 async function poll() {
@@ -307,13 +517,15 @@ async function poll() {
       lastGesture = g;
       setCard(g);
     }
+
+    renderVoiceUI(data);
   } catch {
     missCount++;
     if (missCount > 3) setStatus(false);
   }
 }
 
-setInterval(poll, 120);
+setInterval(poll, 150);
 poll();
 </script>
 </body>

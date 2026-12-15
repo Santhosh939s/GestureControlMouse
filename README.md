@@ -1,77 +1,92 @@
-# 🖐️ Gesture Control Mouse
+# 🖐️🎙️ GestureControlMouse + Jarvis Voice
 
-> Control your computer mouse smoothly and contactlessly using real-time hand gestures captured via your webcam, powered by **MediaPipe**, **OpenCV**, and **PyAutoGUI**, complete with a **live interactive web dashboard**!
+> Control both your **mouse and keyboard** contactlessly using **real-time webcam hand gestures** and **offline voice commands ("Hey Jarvis")**, powered by **MediaPipe**, **OpenCV**, **Vosk**, a **small local LLM (`qwen3:1.7b` via Ollama)**, and **PyAutoGUI**, complete with an **interactive live web dashboard**!
 
 ---
 
 ## 🌟 Highlights
 
-- **✨ Touchless Cursor Navigation**: Move the mouse naturally with fluid Exponential Moving Average (EMA) smoothing.
-- **👆 Intuitive Gestures**: Left click, right click, click & drag, and vertical scrolling with zero physical contact.
-- **🌐 Real-Time Web Dashboard**: Built-in Flask dashboard (`localhost:5000`) showing live gesture states, SVG hand visualizers, FPS meter, and system status.
-- **⚡ Smart Camera Engine**: Automatically probes and selects the best active camera interface (DirectShow, Media Foundation, Default) with live-motion verification.
-- **🎛️ Fully Configurable**: Tweak smoothing factors, active screen margins, gesture distance thresholds, and cooldown timings via `config.py`.
+- **✨ Touchless Hand Mouse**: Move the cursor, left-click, right-click, drag & drop, and scroll using natural hand gestures with Exponential Moving Average (EMA) smoothing.
+- **🎙️ Always-On Offline Wake Word ("Hey Jarvis")**: Say **"Hey Jarvis"** anytime to wake the assistant (runs 100% offline using the lightweight ~40 MB Vosk speech model — zero cloud dependency and minimal CPU usage).
+- **🖱️ + ⌨️ Click Anywhere & Command**: Use your hand gesture to click on any search box, editor, button, or window, and speak commands like `"type hello world"`, `"copy"`, `"paste"`, `"press enter"`, `"new tab"`, or `"scroll down"` — Jarvis executes them right where you clicked!
+- **🧠 Hybrid Rule Engine + Small Laptop LLM**:
+  - **Stage 1 (<1 ms)**: Instant deterministic parser handles common mouse, keyboard, typing, shortcut, and app-launch commands with zero delay.
+  - **Stage 2 (Local AI via Ollama)**: Automatically falls back to a small local model (`qwen3:1.7b`, ~1.4 GB) running on your laptop to understand multi-step or natural-language commands (e.g., *"open a new tab and search for Python tutorials"*).
+- **🌐 Interactive Web Dashboard (`localhost:5000`)**: Monitor live hand gestures, Jarvis wake state, live speech transcripts, recent command history, and toggle **Wake Jarvis**, **Mute Mic**, **Wake on Hand Click**, and **Pause Mouse**.
 
 ---
 
 ## 🏗️ Architecture
 
 ```
-                      ┌──────────────────────┐
-                      │   Webcam Stream      │
-                      └──────────┬───────────┘
-                                 │
-                                 ▼
-                      ┌──────────────────────┐
-                      │  OpenCV Frame Flip   │
-                      └──────────┬───────────┘
-                                 │
-                                 ▼
-                      ┌──────────────────────┐
-                      │ MediaPipe 21 Joints  │
-                      └──────────┬───────────┘
-                                 │
-                                 ▼
-                      ┌──────────────────────┐
-                      │  Gesture Classifier  │
-                      └────┬────────────┬────┘
-                           │            │
-            ┌──────────────┘            └──────────────┐
-            ▼                                          ▼
-┌─────────────────────────┐               ┌─────────────────────────┐
-│     Mouse Controller    │               │    Flask Web Server     │
-│   (EMA Smooth & Action) │               │       (/api/gesture)    │
-└───────────┬─────────────┘               └────────────┬────────────┘
-            │                                          │
-            ▼                                          ▼
-┌─────────────────────────┐               ┌─────────────────────────┐
-│     OS Mouse Driver     │               │   Live Web Dashboard    │
-│  (Click, Drag, Scroll)  │               │   (localhost:5000)      │
-└─────────────────────────┘               └─────────────────────────┘
+  ┌──────────────────────────┐        ┌────────────────────────────────┐
+  │   Webcam Video Stream    │        │   Microphone (16kHz Mono)      │
+  └────────────┬─────────────┘        └───────────────┬────────────────┘
+               ▼                                      ▼
+  ┌──────────────────────────┐        ┌────────────────────────────────┐
+  │  MediaPipe 21 Landmarks  │        │ Vosk Offline STT ("Hey Jarvis")│
+  └────────────┬─────────────┘        └───────────────┬────────────────┘
+               ▼                                      ▼
+  ┌──────────────────────────┐        ┌────────────────────────────────┐
+  │    Gesture Classifier    │        │  CommandRouter (Rules + LLM)   │
+  │ (Move, Click, Drag, Scrl)│        │  1. Instant Rules (<1 ms)      │
+  └────────────┬─────────────┘        │  2. Local Ollama (qwen3:1.7b)  │
+               │                      └───────┬───────────────┬────────┘
+               │                              │               │
+               ▼                              ▼               ▼
+  ┌────────────────────────────────────────────────┐  ┌────────────────┐
+  │       MouseController  +  KeyboardController   │  │  Flask Server  │
+  │    (OS Cursor, Clicks, Typing, Hotkeys, Apps)  │  │ localhost:5000 │
+  └────────────────────────────────────────────────┘  └───────┬────────┘
+                                                              ▼
+                                                      ┌────────────────┐
+                                                      │ Web Dashboard  │
+                                                      └────────────────┘
 ```
 
 ---
 
-## ✋ Supported Gestures
+## ✋ Hand Mouse Gestures
 
 | Gesture | Hand Pose | Mouse Action | Description |
 | :--- | :--- | :--- | :--- |
 | **Move Cursor** | **Index finger ONLY** extended | Move Cursor | Direct 1:1 mapped coordinate tracking with EMA jitter smoothing. |
-| **Left Click** | **Index + Thumb pinch tap** | Single Left Click | Pinching index and thumb briefly triggers a left-click with debounce protection. |
+| **Left Click** | **Index + Thumb pinch tap** | Single Left Click | Pinching index and thumb briefly triggers a left-click (and extends Jarvis wake timer). |
 | **Right Click** | **Index + Middle tips touching** | Single Right Click | Raising index and middle fingers together and tapping tips triggers a right-click. |
-| **Scroll Up / Down** | **Index + Middle spread apart** | Scroll Wheel Up / Down | Spread index and middle fingers; move your hand upward to scroll up or downward to scroll down. |
-| **Click & Drag** | **Index + Thumb pinch & hold** | Hold Left Click & Drag | Pinching for 12+ frames initiates click-and-drag. Release the pinch to drop. |
-| **Idle / Pause** | **Closed Fist** | Pause Tracking | Closing fingers into a fist pauses cursor movement without exiting. |
+| **Scroll Up / Down** | **Index + Middle spread apart** | Scroll Wheel Up / Down | Spread index and middle fingers; move hand up/down to scroll. |
+| **Click & Drag** | **Index + Thumb pinch & hold** | Hold Left Click & Drag | Pinching for 12+ frames initiates drag. Release to drop. |
+| **Idle / Pause** | **Closed Fist** | Pause Cursor | Closing fingers into a fist pauses cursor movement. |
 
 ---
 
-## ⌨️ In-App Hotkeys
+## 🎙️ Voice Commands ("Hey Jarvis")
+
+Say **"Hey Jarvis"** (you will hear a wake chime), or say **"Hey Jarvis \<command\>"** in one breath!
+When Jarvis is awake (18s window, automatically extended when you click or speak), you can click on any input field or window and give commands:
+
+| Category | Example Voice Commands |
+| :--- | :--- |
+| **Typing & Dictation** | `"type hello world"`, `"type python tutorial and press enter"`, `"write see you at 5 pm"` |
+| **Keyboard Keys** | `"enter"`, `"press escape"`, `"tab"`, `"backspace"`, `"delete"`, `"space"`, `"page down"` |
+| **Shortcuts** | `"copy"`, `"paste"`, `"cut"`, `"undo"`, `"redo"`, `"select all"`, `"save"`, `"find"`, `"clear line"` |
+| **Mouse via Voice** | `"click"`, `"double click"`, `"right click"`, `"scroll up"`, `"scroll down"`, `"scroll to top"`, `"move left"`, `"drag"`, `"drop"`, `"pause mouse"`, `"resume mouse"` |
+| **Browser & Windows** | `"new tab"`, `"close tab"`, `"reopen tab"`, `"next tab"`, `"refresh"`, `"switch window"`, `"close window"`, `"minimize"`, `"maximize"`, `"show desktop"`, `"screenshot"` |
+| **Apps & Web** | `"open notepad"`, `"open calculator"`, `"open chrome"`, `"open youtube"`, `"search for weather today"` |
+| **Media & Sleep** | `"volume up"`, `"volume down"`, `"mute"`, `"play music"`, `"go to sleep"` |
+
+> **Tip — "Wake on Hand Click" mode**: Toggle **"Wake on Click"** in the web dashboard so every time you pinch-click on something with your hand, Jarvis automatically wakes up ready for your voice command!
+
+---
+
+## ⌨️ In-App Hotkeys (OpenCV Window)
 
 | Key | Function |
 | :---: | :--- |
-| <kbd>P</kbd> | **Pause / Resume** mouse control |
+| <kbd>V</kbd> | **Wake / Sleep** Jarvis voice listener |
+| <kbd>M</kbd> | **Mute / Unmute** microphone |
+| <kbd>P</kbd> | **Pause / Resume** hand-gesture mouse control |
 | <kbd>S</kbd> | **Toggle skeleton** overlay on OpenCV HUD |
-| <kbd>Q</kbd> or <kbd>ESC</kbd> | **Quit** application and release camera |
+| <kbd>Q</kbd> or <kbd>ESC</kbd> | **Quit** application cleanly |
 
 ---
 
@@ -83,18 +98,28 @@ git clone https://github.com/Santhosh939s/GestureControlMouse.git
 cd GestureControlMouse
 ```
 
-### 2. Install Dependencies
-Make sure you have Python 3.9+ (Python 3.10+ recommended) installed.
+### 2. Install Python Dependencies
+Python 3.9 or 3.10+ recommended.
 ```bash
 pip install -r requirements.txt
 ```
+
+### 3. Speech Model (Automatic)
+On first launch, `voice_engine.py` automatically downloads the lightweight offline **Vosk small English model** (`vosk-model-small-en-us-0.15`, ~40 MB) into `models/`. No manual download required!
+
+### 4. Optional Local Small LLM (For Natural-Language Commands)
+For multi-step or free-form voice commands (e.g. *"open a new tab and search for weather"*), install [Ollama](https://ollama.com/) and pull a small laptop-friendly model:
+```bash
+ollama pull qwen3:1.7b
+```
+The app automatically starts `ollama serve` in the background if Ollama is installed, and works completely offline even without Ollama via its fast rule engine.
 
 ---
 
 ## 💻 How to Run
 
 ### Method 1: One-Click Launcher (Windows)
-Double-click `run.bat` or execute in terminal:
+Double-click `run.bat` or run in terminal:
 ```cmd
 .\run.bat
 ```
@@ -105,8 +130,8 @@ python main.py
 ```
 
 Once started:
-1. The camera window will appear with an on-screen HUD.
-2. The web dashboard will automatically open in your default browser at **`http://localhost:5000`**.
+1. The **OpenCV Camera HUD** opens showing your hand skeleton, gesture state, and Jarvis status.
+2. The **Live Web Dashboard** automatically opens at **`http://localhost:5000`**.
 
 ---
 
@@ -114,53 +139,35 @@ Once started:
 
 ```
 GestureControlMouse/
-├── config.py              # Tunable system, camera, smoothing, and gesture thresholds
-├── hand_detector.py       # MediaPipe Hands wrapper (21 3D landmarks & joint metrics)
-├── gesture_classifier.py  # Rule-based gesture state classification engine
-├── mouse_controller.py    # PyAutoGUI integration with coordinate mapping & EMA filter
-├── server.py              # Flask server hosting the REST API bridge
-├── main.py                # Main orchestration loop and OpenCV HUD overlay
-├── run.bat                # Windows quick launcher batch file
-├── requirements.txt       # Python package dependencies
+├── config.py               # Camera, gesture thresholds, voice wake-word & LLM settings
+├── hand_detector.py        # MediaPipe Hands wrapper (21 3D landmarks)
+├── gesture_classifier.py   # Rule-based hand gesture state engine
+├── mouse_controller.py     # Thread-safe OS mouse driver with EMA smoothing
+├── keyboard_controller.py  # Thread-safe OS keyboard typing, hotkeys & safe app launcher
+├── command_router.py       # Hybrid rule parser + local Ollama (qwen3:1.7b) action router
+├── voice_engine.py         # Always-on offline Vosk wake-word ("Hey Jarvis") & audio engine
+├── server.py               # Flask REST API bridge (/api/gesture, /api/voice/*, /api/command)
+├── main.py                 # Main orchestration loop & OpenCV HUD
+├── run.bat                 # Windows quick launcher
+├── requirements.txt        # Python dependencies
 ├── website/
-│   └── index.html         # Live dashboard with SVG gesture animations & stats
-└── README.md              # Project documentation
+│   └── index.html          # Interactive live dashboard (Gestures + Jarvis controls)
+└── README.md               # Documentation
 ```
 
 ---
 
-## ⚙️ Configuration Options (`config.py`)
+## ⚙️ Configuration (`config.py`)
 
-You can customize the application behavior in `config.py`:
-
-```python
-# Screen active region (fraction of frame used for screen mapping)
-ACTIVE_LEFT   = 0.10
-ACTIVE_RIGHT  = 0.90
-ACTIVE_TOP    = 0.10
-ACTIVE_BOTTOM = 0.90
-
-# Exponential Moving Average smoothing (0.0 = max smoothing/lag, 1.0 = raw/jittery)
-SMOOTHING_FACTOR = 0.25
-
-# Gesture distance thresholds (normalized 0.0 - 1.0)
-PINCH_THRESHOLD       = 0.045   # Index–Thumb pinch
-RIGHT_CLICK_THRESHOLD = 0.048   # Index–Middle tap
-DRAG_HOLD_FRAMES      = 12      # Frames pinch must be held before drag starts
-SCROLL_SPEED          = 15      # Pixels per scroll tick
-```
-
----
-
-## 🛠️ Troubleshooting & Tips
-
-- **Camera Permission / Access Denied**: Ensure Windows Camera Privacy Settings (*Settings > Privacy & Security > Camera*) have "Let desktop apps access your camera" enabled.
-- **Lighting & Background**: Ensure adequate lighting and contrast between your hand and the background for optimal MediaPipe detection.
-- **Jittery Cursor**: Lower `SMOOTHING_FACTOR` (e.g. `0.15` to `0.20`) in `config.py` for smoother movement.
-- **Reaching Screen Edges**: Adjust `ACTIVE_LEFT`, `ACTIVE_RIGHT`, `ACTIVE_TOP`, `ACTIVE_BOTTOM` to shrink/expand the active bounding region.
+Key settings you can customize:
+- `WAKE_WORDS`: Add custom wake phrases (default includes `"hey jarvis"`, `"jarvis"`).
+- `VOICE_ACTIVE_TIMEOUT_SEC`: How long Jarvis stays awake after waking or acting (`18.0` seconds).
+- `WAKE_ON_CLICK`: Set `True` to auto-wake Jarvis whenever your hand pinch-clicks.
+- `LLM_MODEL`: Local Ollama model name (default `"qwen3:1.7b"`). Set `LLM_ENABLED = False` to run purely with the instant rule engine.
+- `SMOOTHING_FACTOR`: Cursor EMA smoothing (`0.25`).
 
 ---
 
 ## 📜 License
 
-This project is licensed under the MIT License. Feel free to use and customize it!
+This project is licensed under the MIT License.

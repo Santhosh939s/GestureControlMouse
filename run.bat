@@ -1,8 +1,8 @@
 @echo off
-title Hand Gesture Mouse Control
-echo Starting Hand Gesture Mouse Control...
+title Jarvis - Gesture & Voice Mouse/Keyboard Control
+echo Starting Jarvis Gesture + Voice Control...
 
-:: Try Python 3.10 first (which has full camera access permissions)
+:: Try Python 3.10 first (recommended runtime with camera + audio + vosk)
 if exist "%LOCALAPPDATA%\Programs\Python\Python310\python.exe" (
     "%LOCALAPPDATA%\Programs\Python\Python310\python.exe" main.py
     goto end

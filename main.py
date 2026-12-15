@@ -1,10 +1,16 @@
 """
-main.py — Hand Gesture Mouse Control System (with live web dashboard)
-Entry point: opens webcam, runs detection loop, drives mouse, streams state to browser.
+main.py — Jarvis Gesture + Voice Mouse & Keyboard Control System
+Entry point:
+  - Opens webcam & tracks hand gestures for mouse control
+  - Runs offline Vosk wake-word listener ("Hey Jarvis") + local Ollama small LLM
+  - Drives OS mouse & keyboard via PyAutoGUI
+  - Serves live interactive dashboard at http://localhost:5000
 
 Controls:
   Q / ESC — quit
-  P       — pause / resume mouse control
+  V       — wake / sleep Jarvis voice listener
+  M       — mute / unmute microphone
+  P       — pause / resume hand-gesture mouse control
   S       — toggle overlay skeleton
 """
 import time
@@ -18,6 +24,9 @@ import server as srv
 from hand_detector import HandDetector
 from gesture_classifier import GestureClassifier, Gesture
 from mouse_controller import MouseController
+from keyboard_controller import KeyboardController
+from command_router import CommandRouter
+from voice_engine import VoiceEngine
 
 # ── Colour palette ────────────────────────────────────────────────────────────
 GESTURE_COLOURS = {
@@ -30,8 +39,16 @@ GESTURE_COLOURS = {
     Gesture.IDLE:        (120, 120, 120),
     Gesture.NONE:        (60,  60,  60),
 }
+VOICE_COLOURS = {
+    "AWAKE":        (0,  230, 180),
+    "PROCESSING":   (0,  190, 255),
+    "SLEEPING":     (140, 140, 140),
+    "MUTED":        (70,  70, 220),
+    "DISABLED":     (80,  80, 140),
+    "INITIALIZING": (0,  165, 255),
+}
 ACCENT  = (0,  220, 180)
-DIM     = (100, 100, 100)
+DIM     = (130, 130, 130)
 WHITE   = (230, 230, 230)
 DARK    = (20,  20,  20)
 WARN    = (0,  165, 255)
@@ -82,23 +99,42 @@ def open_camera():
     return None
 
 
-def draw_overlay(frame, landmarks, status_label, gesture, fps, paused, detector):
+def draw_overlay(frame, landmarks, status_label, gesture, fps, paused, detector, voice_snap):
     h, w = frame.shape[:2]
 
     if landmarks and config.SHOW_OVERLAY:
         detector.draw(frame, landmarks)
 
     # Top bar
-    cv2.rectangle(frame, (0, 0), (w, 52), DARK, -1)
-    cv2.putText(frame, "GESTURE MOUSE", (12, 32),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.75, ACCENT, 2, cv2.LINE_AA)
-    if config.SHOW_FPS:
-        cv2.putText(frame, f"FPS: {fps:.0f}", (w - 110, 32),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, DIM, 1, cv2.LINE_AA)
+    cv2.rectangle(frame, (0, 0), (w, 58), DARK, -1)
+    cv2.putText(frame, "JARVIS GESTURE + VOICE", (12, 26),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.65, ACCENT, 2, cv2.LINE_AA)
 
-    # Web link
-    cv2.putText(frame, "Dashboard: localhost:5000", (w // 2 - 105, 32),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.42, (80, 160, 80), 1, cv2.LINE_AA)
+    v_state = voice_snap.get("voice_state", "SLEEPING")
+    v_col = VOICE_COLOURS.get(v_state, DIM)
+    if v_state == "AWAKE":
+        v_badge = f"JARVIS: LISTENING ({voice_snap.get('awake_seconds_left', 0):.0f}s)"
+    elif v_state == "SLEEPING":
+        v_badge = "JARVIS: SLEEPING ('Hey Jarvis')"
+    else:
+        v_badge = f"JARVIS: {v_state}"
+
+    cv2.putText(frame, v_badge, (12, 48),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.45, v_col, 1, cv2.LINE_AA)
+
+    if config.SHOW_FPS:
+        cv2.putText(frame, f"FPS: {fps:.0f}", (w - 95, 26),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, DIM, 1, cv2.LINE_AA)
+
+    cv2.putText(frame, "localhost:5000", (w - 118, 48),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.4, (80, 160, 80), 1, cv2.LINE_AA)
+
+    # Active voice command line
+    partial = voice_snap.get("last_partial", "")
+    cmd_text = f"Hearing: {partial}" if partial else voice_snap.get("last_command", "")
+    if cmd_text:
+        cv2.putText(frame, cmd_text[:68], (12, 76),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.44, WHITE if partial else DIM, 1, cv2.LINE_AA)
 
     # Bottom bar
     bar_h = 54
@@ -109,8 +145,8 @@ def draw_overlay(frame, landmarks, status_label, gesture, fps, paused, detector)
                 cv2.FONT_HERSHEY_SIMPLEX, 0.65, col, 2, cv2.LINE_AA)
 
     if paused:
-        cv2.putText(frame, "PAUSED", (w - 100, h - bar_h // 2 + 6),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, WARN, 2, cv2.LINE_AA)
+        cv2.putText(frame, "MOUSE PAUSED", (w - 165, h - bar_h // 2 + 6),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.58, WARN, 2, cv2.LINE_AA)
 
     # Active region box
     x1 = int(config.ACTIVE_LEFT  * w);  x2 = int(config.ACTIVE_RIGHT  * w)
@@ -120,20 +156,53 @@ def draw_overlay(frame, landmarks, status_label, gesture, fps, paused, detector)
                 cv2.FONT_HERSHEY_SIMPLEX, 0.38, (70, 70, 70), 1, cv2.LINE_AA)
 
     # Legend
-    legend = [
-        ("P  Pause  |  S  Skeleton  |  Q  Quit", DIM),
-    ]
-    for i, (t, c) in enumerate(legend):
-        cv2.putText(frame, t, (12, h - bar_h - 10 - i * 22),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, c, 1, cv2.LINE_AA)
+    cv2.putText(frame, "V Wake  |  M Mute  |  P Pause Mouse  |  S Skeleton  |  Q Quit",
+                (12, h - bar_h - 10),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.39, DIM, 1, cv2.LINE_AA)
 
     return frame
 
 
 def main():
-    print("=" * 60)
-    print("  Hand Gesture Mouse Control  +  Live Web Dashboard")
-    print("=" * 60)
+    print("=" * 64)
+    print("  Jarvis — Hand Gesture & Voice Mouse/Keyboard Control")
+    print("=" * 64)
+
+    # ── Initialise gesture + voice pipeline ───────────────────────────────────
+    detector   = HandDetector()
+    classifier = GestureClassifier()
+    controller = MouseController()
+    keyboard   = KeyboardController()
+
+    paused_lock = threading.Lock()
+    paused = False
+
+    def set_mouse_paused(val: bool):
+        nonlocal paused
+        with paused_lock:
+            paused = bool(val)
+
+    def toggle_mouse_paused() -> bool:
+        nonlocal paused
+        with paused_lock:
+            paused = not paused
+            return paused
+
+    router = CommandRouter(
+        mouse=controller,
+        keyboard=keyboard,
+        on_pause_mouse=set_mouse_paused,
+    )
+    voice_engine = VoiceEngine(router=router)
+
+    srv.register_callbacks(
+        wake=voice_engine.wake,
+        sleep=voice_engine.sleep,
+        toggle_mute=voice_engine.toggle_mute,
+        toggle_wake_on_click=lambda: voice_engine.set_wake_on_click(not voice_engine.wake_on_click),
+        toggle_pause=toggle_mouse_paused,
+        run_command=voice_engine.execute_text_command,
+    )
 
     # ── Start Flask server in background thread ────────────────────────────────
     flask_thread = threading.Thread(
@@ -141,7 +210,10 @@ def main():
         daemon=True
     )
     flask_thread.start()
-    print("  Dashboard -> http://localhost:5000")
+    print("  Dashboard -> http://localhost:5000", flush=True)
+
+    # ── Start Voice Engine ("Hey Jarvis") ─────────────────────────────────────
+    voice_engine.start()
 
     # ── Open browser after a short delay ──────────────────────────────────────
     def open_browser():
@@ -149,67 +221,82 @@ def main():
         webbrowser.open("http://localhost:5000")
     threading.Thread(target=open_browser, daemon=True).start()
 
-    # ── Initialise gesture pipeline ───────────────────────────────────────────
-    detector   = HandDetector()
-    classifier = GestureClassifier()
-    controller = MouseController()
-
     cap = open_camera()
     if cap is None:
         print("ERROR: Could not open any camera. Check connections.")
+        voice_engine.stop()
+        router.shutdown()
         return
 
-    paused  = False
-    prev_t  = time.time()
+    prev_t = time.time()
+    srv.update_state(active=True)
+    print("  Ready! Show your hand OR say 'Hey Jarvis' followed by a command.")
+    print("  Hotkeys: V (Wake/Sleep), M (Mute), P (Pause Mouse), S (Skeleton), Q (Quit)")
+    print("-" * 64)
 
-    srv.gesture_state["active"] = True
-    print("  Camera ready.  Show your hand!\n  Press Q to quit, P to pause, S to toggle skeleton.")
-    print("-" * 60)
+    try:
+        while True:
+            ret, frame = cap.read()
+            if not ret:
+                continue
 
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            continue
+            frame = cv2.flip(frame, 1)
 
-        frame = cv2.flip(frame, 1)
+            now    = time.time()
+            fps    = 1.0 / max(now - prev_t, 1e-6)
+            prev_t = now
 
-        now   = time.time()
-        fps   = 1.0 / max(now - prev_t, 1e-6)
-        prev_t = now
+            with paused_lock:
+                is_paused = paused
 
-        landmarks = detector.process(frame)
-        state     = classifier.classify(landmarks if not paused else None)
+            landmarks = detector.process(frame)
+            state     = classifier.classify(landmarks if not is_paused else None)
 
-        if not paused:
-            status = controller.update(state)
-        else:
-            status = "PAUSED"
+            if not is_paused:
+                status = controller.update(state)
+                if state.gesture in (Gesture.LEFT_CLICK, Gesture.RIGHT_CLICK):
+                    voice_engine.notify_click()
+            else:
+                status = "MOUSE PAUSED"
 
-        # ── Push to web dashboard ──────────────────────────────────────────────
-        srv.gesture_state.update({
-            "gesture": state.gesture.name,
-            "label":   status,
-            "fps":     round(fps, 1),
-            "paused":  paused,
-            "active":  True,
-        })
+            voice_snap = voice_engine.get_snapshot()
 
-        frame = draw_overlay(frame, landmarks, status, state.gesture, fps, paused, detector)
-        cv2.imshow(config.WINDOW_TITLE, frame)
+            # ── Push to web dashboard ──────────────────────────────────────────
+            srv.update_state(
+                gesture=state.gesture.name,
+                label=status,
+                fps=round(fps, 1),
+                paused=is_paused,
+                active=True,
+                **voice_snap,
+            )
 
-        key = cv2.waitKey(1) & 0xFF
-        if key in (ord('q'), 27):
-            break
-        elif key == ord('p'):
-            paused = not paused
-            print(f"  [{'PAUSED' if paused else 'RESUMED'}]")
-        elif key == ord('s'):
-            config.SHOW_OVERLAY = not config.SHOW_OVERLAY
+            frame = draw_overlay(frame, landmarks, status, state.gesture, fps, is_paused, detector, voice_snap)
+            cv2.imshow(config.WINDOW_TITLE, frame)
 
-    srv.gesture_state["active"] = False
-    cap.release()
-    cv2.destroyAllWindows()
-    print("\n  Goodbye!")
+            key = cv2.waitKey(1) & 0xFF
+            if key in (ord('q'), 27):
+                break
+            elif key == ord('p'):
+                now_paused = toggle_mouse_paused()
+                print(f"  [{'MOUSE PAUSED' if now_paused else 'MOUSE RESUMED'}]", flush=True)
+            elif key == ord('s'):
+                config.SHOW_OVERLAY = not config.SHOW_OVERLAY
+            elif key == ord('v'):
+                if voice_engine.state == "AWAKE":
+                    voice_engine.sleep()
+                else:
+                    voice_engine.wake(reason="Hotkey V")
+            elif key == ord('m'):
+                m_state = voice_engine.toggle_mute()
+                print(f"  [{'MIC MUTED' if m_state else 'MIC ACTIVE'}]", flush=True)
+    finally:
+        srv.update_state(active=False)
+        voice_engine.stop()
+        router.shutdown()
+        cap.release()
+        cv2.destroyAllWindows()
+        print("\n  Goodbye!")
 
 
 if __name__ == "__main__":

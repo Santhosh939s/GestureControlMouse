@@ -1,6 +1,11 @@
-mediapipe==0.10.5
+mediapipe>=0.10.5
 opencv-python
 pyautogui
+pyperclip
 numpy
 flask
 flask-cors
+sounddevice
+vosk
+pyttsx3
+requests
