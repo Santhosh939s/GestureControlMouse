@@ -42,6 +42,7 @@ class HandDetector:
         self._hands = mp_hands_module.Hands(
             static_image_mode=False,
             max_num_hands=config.MP_MAX_HANDS,
+            model_complexity=config.MP_MODEL_COMPLEXITY,
             min_detection_confidence=config.MP_DETECTION_CONFIDENCE,
             min_tracking_confidence=config.MP_TRACKING_CONFIDENCE,
         )
@@ -51,6 +52,12 @@ class HandDetector:
 
         # Cache the last raw result for drawing
         self._last_result = None
+
+    def close(self):
+        """Release underlying MediaPipe resources."""
+        if self._hands is not None:
+            self._hands.close()
+            self._hands = None
 
     def process(self, frame_bgr: np.ndarray) -> Optional[List[Landmark]]:
         """
@@ -74,23 +81,38 @@ class HandDetector:
 
     @staticmethod
     def distance(lm_a: Landmark, lm_b: Landmark) -> float:
-        """Euclidean distance in normalised space."""
-        return np.hypot(lm_a.x - lm_b.x, lm_a.y - lm_b.y)
+        """Euclidean distance in normalised 2D frame space."""
+        return float(np.hypot(lm_a.x - lm_b.x, lm_a.y - lm_b.y))
+
+    @staticmethod
+    def hand_scale(landmarks: List[Landmark]) -> float:
+        """Reference palm length (WRIST -> MIDDLE_MCP) for scale-invariant thresholds."""
+        return max(HandDetector.distance(landmarks[HandDetector.WRIST], landmarks[HandDetector.MIDDLE_MCP]), 0.05)
 
     @staticmethod
     def fingers_up(landmarks: List[Landmark]) -> List[bool]:
         """
-        Returns [index_up, middle_up, ring_up, pinky_up].
-        Thumb excluded (use thumb_up for thumb).
+        Returns [index_up, middle_up, ring_up, pinky_up] using wrist-radial
+        extension so detection stays reliable even when the hand is tilted.
         """
+        wrist = landmarks[HandDetector.WRIST]
+        mcps = [HandDetector.INDEX_MCP, HandDetector.MIDDLE_MCP,
+                HandDetector.RING_MCP, HandDetector.PINKY_MCP]
         tips = HandDetector.FINGER_TIPS
         pips = HandDetector.FINGER_PIPS
-        return [landmarks[tips[i]].y < landmarks[pips[i]].y for i in range(4)]
+        up = []
+        for i in range(4):
+            d_tip = HandDetector.distance(wrist, landmarks[tips[i]])
+            d_pip = HandDetector.distance(wrist, landmarks[pips[i]])
+            d_mcp = HandDetector.distance(wrist, landmarks[mcps[i]])
+            up.append(d_tip > d_pip * 1.08 and d_tip > d_mcp * 1.15)
+        return up
 
     @staticmethod
     def thumb_up(landmarks: List[Landmark]) -> bool:
-        """Rough thumb-up check via x-axis (works for right hand)."""
-        return landmarks[HandDetector.THUMB_TIP].x < landmarks[HandDetector.THUMB_IP].x
+        """Scale-invariant thumb extension check relative to index MCP."""
+        scale = HandDetector.hand_scale(landmarks)
+        return HandDetector.distance(landmarks[HandDetector.THUMB_TIP], landmarks[HandDetector.INDEX_MCP]) > 0.45 * scale
 
     def draw(self, frame: np.ndarray, landmarks: List[Landmark]) -> np.ndarray:
         """Draw hand skeleton on frame using the cached mediapipe result."""

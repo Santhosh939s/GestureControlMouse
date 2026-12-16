@@ -9,7 +9,7 @@ venv/
 ENV/
 .env
 
-# Downloaded Speech Models (auto-downloaded on first run)
+# Models
 models/
 
 # Temporary / Debug images
